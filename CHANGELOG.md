@@ -20,6 +20,12 @@
   pytest runs with coverage on Ubuntu + Windows; pushes to the same ref cancel
   in-progress runs (`concurrency`).
 
+### Fixed
+
+- `_configure_stdio` accesses `ctypes.windll` via `getattr`, so mypy passes on
+  Linux as well as Windows (the first CI run failed only on the Ubuntu type
+  check; `mypy --platform linux` now verifies it locally).
+
 ### Tests
 
 - `tests/test_coverage.py` covers coverage metadata import, `inspect` and

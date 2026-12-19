@@ -24,7 +24,7 @@
 - M8（2026-10-21 第二轮）：对立性审查发现并修复 6 项缺陷 —— 降级重导覆盖好数据（P0）、导入侧非数字 ID 未校验（P0）、`undo --run` 误删其他批次条目（P0，schema v9 `entry_runs`）、CI 分支名错误导致从未运行、同秒备份互相覆盖、导出默认截断到 1000 条；package 0.4.0，55 pytest 通过。
 - M9（2026-11-13 / 11-16，提交 `463ce80` / `b2b5ed0`）：采集器 v2.4.0 支持增量断点（`seenIds`/`x_archive_last_*`）、IndexedDB 草稿恢复、导出分页；用户完成 11-13 / 11-16 三次导出与导入（bookmarks 213、likes 575、bookmarks 45，均 `non_numeric_ids=0`、`unknown_author=0`）。**该轮未回写文档**，本次补齐。
 - M10（2026-12-19）：运行日志审计 → 修复引用推文混入导出（P0）、书签文件夹断点串扰（P1）、SPA 路由不刷新（P1）；新增 `x-archive clean-quoted` 清理 54 条泄漏条目 + 40 条孤儿推文；userscript 2.5.0 / package 0.5.0；62 pytest、Node 行为测试、ruff、ego-browser 两轮 E2E 全绿；提交 `e4602c3`，CI run 5（Ubuntu + Windows）success。
-- M11（2026-12-19 第二轮）：导出覆盖度元数据（DEBT-014，userscript 2.6.0 + schema v10 `import_runs.mode/pages/completed/stop_reason/captured_started_at` + inspect/doctor）；`mypy` 类型检查与 `pytest-cov` 85% 覆盖率门禁入 CI（DEBT-003）；CI 拆 lint/types/userscript 与 pytest 两个 job + concurrency；真实库备份后迁移 v9→v10；package 0.6.0；66 pytest、覆盖率 88.06%、mypy 0 error、ego-browser round 3 通过。
+- M11（2026-12-19 第二轮）：导出覆盖度元数据（DEBT-014，userscript 2.6.0 + schema v10 `import_runs.mode/pages/completed/stop_reason/captured_started_at` + inspect/doctor）；`mypy` 类型检查与 `pytest-cov` 85% 覆盖率门禁入 CI（DEBT-003）；CI 拆 lint/types/userscript 与 pytest 两个 job + concurrency；真实库备份后迁移 v9→v10；package 0.6.0；66 pytest、覆盖率 88.06%、mypy 0 error、ego-browser round 3 通过；CI run 6 暴露 Linux mypy（`ctypes.windll` 仅 Windows typeshed），`getattr` 修复后 run 7（`bbcf478`）三 job 全绿。
 
 **🚧 Work In Progress**
 
@@ -364,7 +364,7 @@
 
 - **Decisions**: 见 DEC-025..DEC-027。
 - **Constraints**: 用户要求保留 `README.md`（不改写）；不读 cookie/不调用 X 写接口；手动、低频、可停止；Python 3.12 + uv；Windows PowerShell 5.1；SQLite FTS5；`data/`、`backups/`、`inbox/` 私有且 Git 忽略；默认分支 `master`。
-- **Verified Facts**: `pytest` 66 passed，coverage 88.06%（≥85% 门槛）；`mypy src/x_local_archive` 0 error；`ruff check` / `ruff format --check` 通过（27 files）；`node scripts/check-userscript.mjs` passed；`x-archive verify` 三项 ok；`stats` schema_version=10；ego-browser round 3 通过（manual stop → completed=false；bottom → completed=true）；GitHub Actions run 5 success。
+- **Verified Facts**: `pytest` 66 passed，coverage 88.06%（≥85% 门槛）；`mypy src/x_local_archive` 与 `mypy --platform linux src/x_local_archive` 均 0 error；`ruff check` / `ruff format --check` 通过（27 files）；`node scripts/check-userscript.mjs` passed；`x-archive verify` 三项 ok；`stats` schema_version=10；ego-browser round 3 通过（manual stop → completed=false；bottom → completed=true）；GitHub Actions run 5 success、run 6 failure（Ubuntu mypy `ctypes.windll`）、修复后 run 7（`bbcf478`）三 job 全 success。
 - **Files & Paths**: `scripts/x-archive-sync.user.js`（2.6.0）；`scripts/check-userscript.mjs`；`src/x_local_archive/{db.py,inspect.py,export.py,cli.py,__init__.py}`（0.6.0）；`tests/{test_coverage,test_migration,test_clean_quoted}.py`；`.github/workflows/ci.yml`；`pyproject.toml`；`backups/x-archive-archive-20261219-100817.sqlite3`。
 - **Reusable Commands**: `uv run pytest --cov=x_local_archive --cov-fail-under=85`；`uv run mypy src/x_local_archive`；`uv run ruff check .`；`uv run ruff format --check .`；`node scripts/check-userscript.mjs`；`uv run x-archive init`；`uv run x-archive backup backups --keep 10`；`uv run x-archive verify`；`uv run x-archive doctor`；`curl -s https://api.github.com/repos/sanfy008/twitter-bookmarks/actions/runs?per_page=5`。
 

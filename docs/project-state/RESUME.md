@@ -18,7 +18,7 @@ evidence_level: mixed
 ## Verified State
 
 - [verified] 66 个 Python 测试通过，覆盖率 88.06%（≥85% 门槛）— `uv run pytest --cov=x_local_archive --cov-fail-under=85`，2026-12-19（新增 `tests/test_coverage.py`）。
-- [verified] `mypy src/x_local_archive` 0 error — 修复了 36 个类型错误（`_as_dict` 收窄、`export.py` 显式参数、`cli.py` 变量改名）。
+- [verified] `mypy src/x_local_archive` 与 `mypy --platform linux src/x_local_archive` 均 0 error — 修复了 36 个类型错误（`_as_dict` 收窄、`export.py` 显式参数、`cli.py` 变量改名）；`ctypes.windll` 用 `getattr` 访问以兼容 Linux typeshed。
 - [verified] `ruff check` 与 `ruff format --check` 均通过（27 files）。
 - [verified] 采集器行为测试通过 — `node scripts/check-userscript.mjs`（导出过滤、`oldest_id`/`newest_id`、folder 键隔离、路由切换、`collectedCount`、覆盖度元数据）。
 - [verified] userscript 2.6.0：`exportData` 只导出 `_isPrimary !== false` 的主推文；`oldest_id`/`newest_id`/`seenIds` 都来自主推文；`collectedCount` 只统计主推文；payload 新增 `mode`/`pages`/`completed`/`stop_reason`/`started_at`。
@@ -29,7 +29,7 @@ evidence_level: mixed
 - [verified] 新增 `x-archive clean-quoted --exports <dir> [--apply] [--backup-dir backups]`：dry-run 默认，`--apply` 前自动备份。
 - [verified] 真实库清理：`entries_removed=54`、`orphan_tweets_removed=40`，备份 `backups/x-archive-archive-20261219-095832.sqlite3`；清理后 `tweets 2865→2825`、`bookmarks 2485→2449`、`likes 938→920`、`media 2209→2178`；再跑 dry-run `leaks=0`。
 - [verified] 真实库备份后迁移 v9→v10：备份 `backups/x-archive-archive-20261219-100817.sqlite3`；`init` 后 `schema_version=10`、VACUUM 后 17.6 MB；`verify` 三项 ok。
-- [verified] GitHub Actions：5 次运行全部 success；最新 run 5（`e4602c3`）Ubuntu + Windows 均 success。
+- [verified] GitHub Actions：run 5（`e4602c3`）success；run 6（`251cb2e`）Ubuntu Type check 失败（`ctypes.windll`）→ 修复后 run 7（`bbcf478`）三个 job 全 success。
 - [verified] 最近一次导出/入库停在 2026-11-16 15:24（审计时 32.7 天前）；`inbox/` 与 `~/Downloads` 无待处理文件。
 - [inferred] 10-07 / 10-21 旧导出没有 `relations` 字段，其中 153 条「被引用但无法证明」的条目保持原样；旧导出的 `completed` 为 null。
 
