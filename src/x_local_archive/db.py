@@ -1511,6 +1511,8 @@ def doctor(database: str | Path, *, backup_dir: str | Path | None = None) -> dic
                 """SELECT count(*) FROM tweet_metrics x
                 WHERE NOT EXISTS (SELECT 1 FROM tweets t WHERE t.id=x.tweet_id)"""
             )
+        if _table_exists(connection, "import_errors"):
+            counts["import_errors"] = scalar("SELECT count(*) FROM import_errors")
         if _table_exists(connection, "tweets_fts"):
             counts["fts_docs"] = scalar("SELECT count(*) FROM tweets_fts")
             if counts["fts_docs"] != counts["tweets"]:
@@ -1531,6 +1533,11 @@ def doctor(database: str | Path, *, backup_dir: str | Path | None = None) -> dic
     if schema_version < LATEST_SCHEMA_VERSION:
         warnings.append(
             f"schema v{schema_version} is older than v{LATEST_SCHEMA_VERSION}; run init to migrate"
+        )
+    if counts.get("import_errors"):
+        warnings.append(
+            f"{counts['import_errors']} import error(s) recorded; "
+            "run 'x-archive inspect' on the source export"
         )
 
     directory = _backup_directory(database, backup_dir)
@@ -1621,6 +1628,142 @@ def undo_run(database: str | Path, run_id: int) -> dict[str, Any]:
         if claims
         else "run has no per-entry provenance (import without a recorded run)",
     }
+
+
+def _export_primary_ids(exports_dir: Path) -> tuple[dict[str, set[str]], int]:
+    """Rebuild the primary-timeline ids per entry type from exported files.
+
+    The collector used to keep quoted tweets next to the tweet that quoted
+    them, so a quoted tweet always appears immediately after its quoting
+    parent in the exported array. Anything that is not such a follower is a
+    primary timeline item (and therefore a legitimate archive entry).
+    """
+    primary: dict[str, set[str]] = {"bookmark": set(), "like": set()}
+    files = sorted(exports_dir.glob("*.json"))
+    for path in files:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        tweets = payload.get("tweets")
+        if not isinstance(tweets, list):
+            continue
+        entry_type = payload.get("type")
+        if entry_type not in primary:
+            name = path.name.lower()
+            if "like" in name:
+                entry_type = "like"
+            elif "bookmark" in name:
+                entry_type = "bookmark"
+            else:
+                continue
+        bucket = primary[entry_type]
+        for index, tweet in enumerate(tweets):
+            if not isinstance(tweet, dict):
+                continue
+            tweet_id = str(tweet.get("id", ""))
+            if not tweet_id.isdigit():
+                continue
+            previous = tweets[index - 1] if index > 0 else None
+            relations = previous.get("relations") if isinstance(previous, dict) else None
+            quoted = relations.get("quoted_id") if isinstance(relations, dict) else None
+            if quoted is not None and str(quoted) == tweet_id:
+                continue  # quoted leak: follows the tweet that quotes it
+            bucket.add(tweet_id)
+    return primary, len(files)
+
+
+def clean_quoted_leaks(
+    database: str | Path,
+    exports_dir: str | Path,
+    *,
+    apply: bool = False,
+    backup_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Remove archive entries created by quoted-tweet leaks.
+
+    Older userscripts exported quoted tweets alongside primary timeline items,
+    so importing them created bookmark/like entries for tweets that were only
+    quoted inside a bookmarked post. A tweet is a leak when its id is another
+    tweet's ``quoted_tweet_id`` and the export files show it was never a
+    primary timeline item for that entry type.
+
+    ``apply=False`` only reports what would be removed. With ``apply=True`` a
+    backup is written first when ``backup_dir`` is given, so the removal is
+    reversible.
+    """
+    database = Path(database)
+    if not database.is_file():
+        raise FileNotFoundError(f"database does not exist: {database}")
+    exports_path = Path(exports_dir)
+    if not exports_path.is_dir():
+        raise FileNotFoundError(f"exports directory does not exist: {exports_path}")
+
+    primary, export_files = _export_primary_ids(exports_path)
+
+    with closing(_connect_read(database)) as connection:
+        entries = connection.execute(
+            """SELECT account_id, tweet_id, entry_type FROM archive_entries
+            WHERE tweet_id IN (
+                SELECT quoted_tweet_id FROM tweets WHERE quoted_tweet_id IS NOT NULL
+            )"""
+        ).fetchall()
+
+    leaks: list[tuple[int, str, str]] = []
+    protected = 0
+    for row in entries:
+        if row["tweet_id"] in primary.get(row["entry_type"], set()):
+            protected += 1
+            continue
+        leaks.append((row["account_id"], row["tweet_id"], row["entry_type"]))
+
+    leaks_by_type = {"bookmark": 0, "like": 0}
+    for _, _, entry_type in leaks:
+        leaks_by_type[entry_type] = leaks_by_type.get(entry_type, 0) + 1
+
+    result: dict[str, Any] = {
+        "database": str(database.resolve()),
+        "exports_dir": str(exports_path.resolve()),
+        "export_files": export_files,
+        "candidates": len(entries),
+        "protected_primary": protected,
+        "leaks": len(leaks),
+        "leaks_by_type": leaks_by_type,
+        "applied": False,
+        "entries_removed": 0,
+        "orphan_tweets_removed": 0,
+        "backup": None,
+    }
+    if not apply or not leaks:
+        return result
+
+    backup_path = backup(database, backup_dir) if backup_dir is not None else None
+
+    with closing(connect(database)) as connection, connection:
+        removed = 0
+        for account_id, tweet_id, entry_type in leaks:
+            removed += connection.execute(
+                "DELETE FROM archive_entries WHERE account_id=? AND tweet_id=? AND entry_type=?",
+                (account_id, tweet_id, entry_type),
+            ).rowcount
+            connection.execute(
+                "DELETE FROM entry_runs WHERE account_id=? AND tweet_id=? AND entry_type=?",
+                (account_id, tweet_id, entry_type),
+            )
+        orphan_tweets = connection.execute(
+            """DELETE FROM tweets WHERE NOT EXISTS
+            (SELECT 1 FROM archive_entries e WHERE e.tweet_id=tweets.id)"""
+        ).rowcount
+
+    result.update(
+        applied=True,
+        entries_removed=removed,
+        orphan_tweets_removed=orphan_tweets,
+        backup=str(backup_path) if backup_path else None,
+    )
+    return result
 
 
 def integrity_check(database: str | Path) -> str:

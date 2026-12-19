@@ -13,11 +13,23 @@ const source = readFileSync(new URL("./x-archive-sync.user.js", import.meta.url)
 
 function createSandbox() {
     const store = new Map();
+    const blobs = [];
+    const downloads = [];
+    class TestURL extends URL {}
+    TestURL.createObjectURL = () => "blob:test";
+    TestURL.revokeObjectURL = () => {};
     const sandbox = {
         console: { log() {} },
         JSON,
         BigInt,
-        URL,
+        URL: TestURL,
+        Blob: class {
+            constructor(parts, options) {
+                this.parts = parts;
+                this.type = options && options.type;
+                blobs.push(this);
+            }
+        },
         Date,
         Map,
         Set,
@@ -37,7 +49,19 @@ function createSandbox() {
         document: {
             getElementById: () => null,
             querySelector: () => null,
-            createElement: () => ({ style: {}, addEventListener() {}, appendChild() {} }),
+            createElement: tag => {
+                const element = {
+                    tagName: tag,
+                    style: {},
+                    addEventListener() {},
+                    appendChild() {},
+                    removeChild() {},
+                    click() {
+                        downloads.push({ filename: element.download, href: element.href });
+                    },
+                };
+                return element;
+            },
             body: null,
             hidden: false,
             documentElement: { scrollHeight: 0 },
@@ -47,6 +71,8 @@ function createSandbox() {
     };
     sandbox.window = sandbox;
     sandbox.globalThis = sandbox;
+    sandbox.__blobs = blobs;
+    sandbox.__downloads = downloads;
     sandbox.window.addEventListener = () => {};
     sandbox.window.__X_ARCHIVE_TEST__ = true;
     sandbox.window.XMLHttpRequest = class {
@@ -486,5 +512,87 @@ assert.equal(
     }),
     "AI Papers",
 );
+
+// --- export contains primary timeline tweets only ---------------------------
+sandbox.location.pathname = "/i/bookmarks";
+sandbox.location.href = "https://x.com/i/bookmarks";
+api.syncRouteContext();
+api.reset();
+api.extractTweetsFromData(bookmarkResponse);
+assert.equal(api.currentTweets().length, 4);
+assert.equal(
+    api.collectedCount(),
+    3,
+    "UI count must match the primary tweets that exportData() will write",
+);
+
+const originalBody = sandbox.document.body;
+sandbox.document.body = { appendChild() {}, removeChild() {} };
+api.exportData();
+sandbox.document.body = originalBody;
+
+const exported = JSON.parse(sandbox.__blobs.at(-1).parts[0]);
+const exportedIds = exported.tweets.map(tweet => tweet.id).sort();
+assert.deepEqual(
+    exportedIds,
+    ["1700000000000000001", "1782103537234973176", "1800000000000000002"],
+    "quoted-only tweets must not be exported as bookmarks",
+);
+assert.ok(
+    !exportedIds.includes("1600000000000000003"),
+    "quoted tweet body leaked into the exported bookmark list",
+);
+assert.equal(exported.oldest_id, "1700000000000000001", "oldest_id must come from primary tweets");
+assert.equal(exported.newest_id, "1800000000000000002", "newest_id must come from primary tweets");
+assert.equal(exported.total_tweets, 3);
+assert.equal(exported.folder_id, null);
+assert.equal(
+    sandbox.localStorage.getItem("x_archive_last_bookmark_ethan151300"),
+    "1800000000000000002",
+    "root timeline breakpoint is stored under the legacy key",
+);
+
+// --- bookmark folders keep their own breakpoint, seenIds and draft key ------
+sandbox.location.pathname = "/i/bookmarks/folder-7";
+sandbox.location.href = "https://x.com/i/bookmarks/folder-7";
+api.syncRouteContext();
+assert.equal(
+    api.breakpointKey("bookmark", "ethan151300"),
+    "x_archive_last_bookmark_ethan151300_folder_folder-7",
+);
+assert.equal(
+    api.seenIdsKey("bookmark", "ethan151300"),
+    "x_archive_seen_bookmark_ethan151300_folder_folder-7",
+);
+assert.equal(api.draftStore.key("bookmark", "ethan151300"), "bookmark:ethan151300:folder-7");
+
+api.setBreakpoint("bookmark", "ethan151300", "1777777777777777777");
+assert.equal(
+    sandbox.localStorage.getItem("x_archive_last_bookmark_ethan151300"),
+    "1800000000000000002",
+    "folder breakpoint must not overwrite the root timeline breakpoint",
+);
+assert.equal(
+    sandbox.localStorage.getItem("x_archive_last_bookmark_ethan151300_folder_folder-7"),
+    "1777777777777777777",
+);
+assert.equal(api.getBreakpoint("bookmark", "ethan151300"), "1777777777777777777");
+
+// Going back to the root timeline restores the root context and its state.
+sandbox.location.pathname = "/i/bookmarks";
+sandbox.location.href = "https://x.com/i/bookmarks";
+api.syncRouteContext();
+assert.equal(api.getBreakpoint("bookmark", "ethan151300"), "1800000000000000002");
+assert.equal(api.draftStore.key("bookmark", "ethan151300"), "bookmark:ethan151300:root");
+
+// A folder export carries its folder id and does not reuse the root seen list.
+api.reset();
+api.extractTweetsFromData(bookmarkResponse);
+sandbox.document.body = { appendChild() {}, removeChild() {} };
+api.exportData();
+sandbox.document.body = originalBody;
+const folderExport = JSON.parse(sandbox.__blobs.at(-1).parts[0]);
+assert.equal(folderExport.folder_id, null, "root export must not inherit a folder id");
+sandbox.localStorage.removeItem("x_archive_seen_bookmark_ethan151300");
 
 console.log("userscript behaviour checks passed");

@@ -12,6 +12,7 @@ from pathlib import Path
 from . import __version__
 from .db import (
     backup,
+    clean_quoted_leaks,
     doctor,
     forget_account,
     import_json,
@@ -110,6 +111,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     undo = commands.add_parser("undo")
     undo.add_argument("--run", type=int, required=True)
+
+    cleaner = commands.add_parser("clean-quoted")
+    cleaner.add_argument(
+        "--exports",
+        type=Path,
+        default=Path("inbox/processed"),
+        help="directory holding the exported JSON files used to identify primary tweets",
+    )
+    cleaner.add_argument(
+        "--apply", action="store_true", help="delete the leaked entries (default: dry-run)"
+    )
+    cleaner.add_argument("--backup-dir", type=Path, default=Path("backups"))
     return parser
 
 
@@ -201,6 +214,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command == "inspect":
             print(json.dumps(inspect_export(args.source), ensure_ascii=False, indent=2))
+        elif args.command == "clean-quoted":
+            result = clean_quoted_leaks(
+                args.database,
+                args.exports,
+                apply=args.apply,
+                backup_dir=args.backup_dir if args.apply else None,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
     except (FileNotFoundError, OSError, ValueError, sqlite3.Error, json.JSONDecodeError) as error:
         print(f"error: {error}")
         return 2

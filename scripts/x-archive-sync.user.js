@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X/Twitter Bookmarks & Likes Incremental Syncer
 // @namespace    https://github.com/x-local-archive/x-local-archive
-// @version      2.4.0
+// @version      2.5.0
 // @description  手动触发、低频率地抓取 X 书签/点赞时间线并导出为 JSON，供本地 x-archive 导入。支持 History 新路由与旧书签/点赞路由。
 // @author       x-local-archive
 // @match        https://x.com/i/history*
@@ -19,7 +19,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '2.4.0';
+    const VERSION = '2.5.0';
     const SCROLL_INTERVAL_MS = 2000;
     const STALL_LIMIT = 20; // 40s: X bookmark pagination can take 20-30s per page.
     const MAX_LOGS = 200;
@@ -438,12 +438,19 @@
         logger.add('INIT', '网络拦截层就绪（仅处理当前页面对应的端点）');
     }
 
-    function breakpointKey(type, account) {
-        return `x_archive_last_${type}_${account}`;
+    // A bookmark folder is its own timeline: its breakpoint, seen-id list and
+    // draft must not overwrite the root bookmark timeline's state (or each
+    // other). The root timeline keeps the legacy key so existing state survives.
+    function folderScope(folderId = currentFolderId) {
+        return folderId ? `_folder_${folderId}` : '';
     }
 
-    function seenIdsKey(type, account) {
-        return `x_archive_seen_${type}_${account}`;
+    function breakpointKey(type, account, folderId = currentFolderId) {
+        return `x_archive_last_${type}_${account}${folderScope(folderId)}`;
+    }
+
+    function seenIdsKey(type, account, folderId = currentFolderId) {
+        return `x_archive_seen_${type}_${account}${folderScope(folderId)}`;
     }
 
     function getBreakpoint(type, account) {
@@ -495,7 +502,9 @@
     }
 
     function collectedCount(type = getPageType()) {
-        return currentTweets(type).length;
+        // Count only primary timeline tweets so the UI count matches what
+        // exportData() will actually write (quoted tweets are never exported).
+        return currentTweets(type).filter(tweet => tweet._isPrimary !== false).length;
     }
 
     function shouldStopIncremental(type, account, pagePrimaryIds = []) {
@@ -572,6 +581,9 @@
                 }
             });
         },
+        key(type, account, folderId = currentFolderId) {
+            return `${type}:${account}:${folderId || 'root'}`;
+        },
         async save(type, account) {
             const db = await this.open().catch(() => null);
             if (!db) return;
@@ -581,7 +593,7 @@
                 _isPrimary: tweet._isPrimary !== false,
             }));
             const record = {
-                key: `${type}:${account}`,
+                key: this.key(type, account),
                 type,
                 account,
                 folderId: currentFolderId,
@@ -613,10 +625,27 @@
             return new Promise(resolve => {
                 try {
                     const tx = db.transaction(this.storeName, 'readonly');
-                    const req = tx.objectStore(this.storeName).get(`${type}:${account}`);
+                    const store = tx.objectStore(this.storeName);
+                    const keys = [this.key(type, account)];
+                    // Drafts written before folder scoping used the bare key;
+                    // only the root timeline can claim one of those.
+                    if (!currentFolderId) keys.push(`${type}:${account}`);
+                    const req = store.get(keys[0]);
                     req.onsuccess = () => {
-                        db.close();
-                        resolve(req.result || null);
+                        if (req.result || keys.length === 1) {
+                            db.close();
+                            resolve(req.result || null);
+                            return;
+                        }
+                        const legacy = store.get(keys[1]);
+                        legacy.onsuccess = () => {
+                            db.close();
+                            resolve(legacy.result || null);
+                        };
+                        legacy.onerror = () => {
+                            db.close();
+                            resolve(null);
+                        };
                     };
                     req.onerror = () => {
                         db.close();
@@ -634,7 +663,7 @@
             return new Promise(resolve => {
                 try {
                     const tx = db.transaction(this.storeName, 'readwrite');
-                    tx.objectStore(this.storeName).delete(`${type}:${account}`);
+                    tx.objectStore(this.storeName).delete(this.key(type, account));
                     tx.oncomplete = () => {
                         db.close();
                         resolve();
@@ -936,12 +965,16 @@
         }
         const account = currentType ? getCurrentAccount() : activeContext?.account || 'owner';
         const collected = currentTweets(type);
-        const tweets = collected
-            .filter(tweet => /^\d+$/.test(String(tweet.id)))
-            .map(({ _types, _isPrimary, ...tweet }) => tweet);
+        // Quoted tweets are captured only so their body is available for
+        // context; they are NOT bookmarked/liked timeline items and must never
+        // become archive entries. Export primary timeline items only.
+        const primaryTweets = collected.filter(
+            tweet => /^\d+$/.test(String(tweet.id)) && tweet._isPrimary !== false,
+        );
+        const tweets = primaryTweets.map(({ _types, _isPrimary, ...tweet }) => tweet);
         const skipped = collected.length - tweets.length;
         if (skipped > 0) {
-            logger.add('WARN', `跳过 ${skipped} 条无效记录（id 不是数字）`);
+            logger.add('WARN', `跳过 ${skipped} 条非主时间线记录（引用推文或无效 id）`);
         }
         if (tweets.length === 0) {
             logger.add('WARN', '没有可导出的数据');
@@ -949,14 +982,10 @@
             return;
         }
 
-        const primaryTweets = collected.filter(
-            tweet => /^\d+$/.test(String(tweet.id)) && tweet._isPrimary !== false,
-        );
-        const anchorPool = primaryTweets.length > 0 ? primaryTweets : tweets;
-        const newest = anchorPool.reduce((a, b) => ((toBigInt(b.id) ?? 0n) > (toBigInt(a.id) ?? 0n) ? b : a));
+        const newest = tweets.reduce((a, b) => ((toBigInt(b.id) ?? 0n) > (toBigInt(a.id) ?? 0n) ? b : a));
         const oldest = tweets.reduce((a, b) => ((toBigInt(b.id) ?? 0n) < (toBigInt(a.id) ?? 0n) ? b : a));
         setBreakpoint(type, account, newest.id);
-        saveSeenIds(type, account, anchorPool.map(tweet => tweet.id));
+        saveSeenIds(type, account, tweets.map(tweet => tweet.id));
         draftStore.clear(type, account).catch(() => {});
         updateUIStatus();
 
@@ -1016,7 +1045,59 @@
         }
     }
 
+    let lastRouteKey = null;
+
+    function routeKey() {
+        return `${window.location.pathname}${window.location.search}`;
+    }
+
+    // X is a single-page app: navigating from /home to /i/bookmarks or between
+    // bookmark folders does not reload the page, so the boot-time setup never
+    // runs again. Re-sync the folder context, the floating widget and the draft
+    // whenever the route actually changes.
+    function syncRouteContext() {
+        const key = routeKey();
+        if (key === lastRouteKey) return;
+        lastRouteKey = key;
+
+        const type = getPageType();
+        const folderId = extractFolderId(window.location.href) || null;
+        if (isScrolling && (!type || folderId !== (currentFolderId || null))) {
+            stopSync(!type ? '已离开书签/点赞页面' : '书签文件夹已切换，已停止抓取');
+        }
+        if (folderId) {
+            currentFolderId = folderId;
+        } else {
+            currentFolderId = null;
+            currentFolderName = null;
+        }
+        ensureWidget();
+        updateUIStatus();
+        restoreDraftOnBoot().catch(() => {});
+    }
+
+    function installRouteHooks() {
+        const history = window.history;
+        if (history && typeof history.pushState === 'function') {
+            const originalPushState = history.pushState;
+            history.pushState = function (...args) {
+                const result = originalPushState.apply(this, args);
+                window.setTimeout(syncRouteContext, 0);
+                return result;
+            };
+            const originalReplaceState = history.replaceState;
+            history.replaceState = function (...args) {
+                const result = originalReplaceState.apply(this, args);
+                window.setTimeout(syncRouteContext, 0);
+                return result;
+            };
+        }
+        window.addEventListener('popstate', () => window.setTimeout(syncRouteContext, 0));
+        syncRouteContext();
+    }
+
     installHooks();
+    installRouteHooks();
 
     // Exposed only when the test harness opts in; production pages never see this.
     if (window.__X_ARCHIVE_TEST__) {
@@ -1031,12 +1112,19 @@
             extractFolderId,
             extractFolderName,
             currentTweets,
+            collectedCount,
             startSync,
             stopCapture,
             formatLocalTimestamp,
             shouldStopIncremental,
             getSeenIds,
             saveSeenIds,
+            breakpointKey,
+            seenIdsKey,
+            getBreakpoint,
+            setBreakpoint,
+            exportData,
+            syncRouteContext,
             draftStore,
             restoreDraftOnBoot,
         };

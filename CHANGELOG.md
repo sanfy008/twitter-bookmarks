@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.5.0 - 2026-12-19
+
+### Fixed
+
+- `exportData` no longer exports quoted tweets. The collector keeps quoted
+  tweets only for context; the export writes primary timeline items only, and
+  `oldest_id` / `newest_id` / `seenIds` are all derived from those primary
+  tweets. Previously 11–17% of an export (e.g. 37/213 bookmarks, 99/575 likes
+  in the 2026-11-13 files) were quoted tweets that `import` turned into
+  bookmark/like entries, and a quoted tweet could become `oldest_id`.
+- Bookmark folders now have their own breakpoint, seen-id list and IndexedDB
+  draft key (`_folder_<id>` suffix; the root timeline keeps the legacy key), so
+  exporting a folder no longer overwrites the root bookmark timeline's
+  incremental state.
+- The floating widget and draft restore now follow SPA route changes
+  (`pushState`/`replaceState`/`popstate`) instead of only running on the first
+  page load. Switching folders or leaving the bookmarks/likes page while a run
+  is active stops the run.
+
+### Added
+
+- `x-archive clean-quoted --exports <dir> [--apply] [--backup-dir backups]`
+  removes archive entries created by the quoted-tweet leak. Dry-run by default;
+  `--apply` writes a backup first. Leaks are identified by rebuilding the
+  primary timeline ids from the export files (a quoted tweet immediately
+  follows the tweet that quotes it).
+- `doctor` now reports `import_errors` and warns when a run recorded rejected
+  records.
+
+### Changed
+
+- The widget's "captured" count shows primary tweets only, matching what the
+  export will contain.
+
+### Tests
+
+- `scripts/check-userscript.mjs` covers quoted-tweet exclusion on export,
+  `oldest_id`/`newest_id` from primary tweets, folder-scoped keys and the
+  route switch.
+- `tests/test_clean_quoted.py` covers dry-run/apply, cross-type protection and
+  the CLI command.
+
 ## 0.4.0 - 2026-10-21
 
 ### Fixed
