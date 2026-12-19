@@ -38,7 +38,9 @@ def _configure_stdio() -> None:
         with contextlib.suppress(AttributeError, OSError):
             import ctypes
 
-            ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None:
+                windll.kernel32.SetConsoleOutputCP(65001)
 
 
 def build_parser() -> argparse.ArgumentParser:
