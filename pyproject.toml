@@ -1,6 +1,6 @@
 [project]
 name = "x-local-archive"
-version = "0.5.0"
+version = "0.6.0"
 description = "Local-first archive for X bookmarks and likes"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -24,11 +24,18 @@ x-archive = "x_local_archive.cli:main"
 Homepage = "https://github.com/x-local-archive/x-local-archive"
 
 [dependency-groups]
-dev = ["pytest>=8.3", "ruff>=0.6"]
+dev = ["pytest>=8.3", "pytest-cov>=5.0", "mypy>=1.11", "ruff>=0.6"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/x_local_archive"]
+
+[tool.coverage.run]
+source = ["x_local_archive"]
 
 [tool.ruff]
 line-length = 100

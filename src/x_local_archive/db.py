@@ -11,7 +11,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
-LATEST_SCHEMA_VERSION = 9
+LATEST_SCHEMA_VERSION = 10
 
 # Base schema (version 0). Everything newer is applied through MIGRATIONS so
 # existing archives can be upgraded in place.
@@ -184,6 +184,15 @@ MIGRATIONS: dict[int, list[str]] = {
         "CREATE INDEX IF NOT EXISTS idx_entry_runs_run ON entry_runs(run_id)",
         "CREATE INDEX IF NOT EXISTS idx_entry_runs_entry ON entry_runs(tweet_id, entry_type)",
         "CREATE INDEX IF NOT EXISTS idx_tweets_last_checked ON tweets(last_checked_at)",
+    ],
+    10: [
+        # Coverage metadata from the collector: lets an importer tell a run
+        # that reached its breakpoint/bottom from a manual stop or scroll cap.
+        "ALTER TABLE import_runs ADD COLUMN mode TEXT",
+        "ALTER TABLE import_runs ADD COLUMN pages INTEGER",
+        "ALTER TABLE import_runs ADD COLUMN completed INTEGER",
+        "ALTER TABLE import_runs ADD COLUMN stop_reason TEXT",
+        "ALTER TABLE import_runs ADD COLUMN captured_started_at TEXT",
     ],
 }
 
@@ -526,6 +535,11 @@ def _first(mapping: dict[str, Any], *keys: str, default: Any = None) -> Any:
     return default
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    """Narrow an arbitrary JSON value to a dict; anything else becomes {}."""
+    return value if isinstance(value, dict) else {}
+
+
 def _iso_utc(value: Any) -> str | None:
     if value is None or value == "":
         return None
@@ -592,10 +606,8 @@ def _media(record: dict[str, Any], legacy: dict[str, Any]) -> tuple[list[dict[st
         if isinstance(item, str):
             data: dict[str, Any] = {"url": item, "type": "unknown"}
         elif isinstance(item, dict):
-            original = (
-                item.get("original_info") if isinstance(item.get("original_info"), dict) else {}
-            )
-            video = item.get("video_info") if isinstance(item.get("video_info"), dict) else {}
+            original = _as_dict(item.get("original_info"))
+            video = _as_dict(item.get("video_info"))
             variants = video.get("variants") or item.get("variants")
             if variants is None:
                 variants_json = None
@@ -673,7 +685,7 @@ def _entities(record: dict[str, Any], legacy: dict[str, Any]) -> tuple[list[dict
 
 
 def _metrics(record: dict[str, Any], legacy: dict[str, Any]) -> dict[str, int | None]:
-    value = record.get("metrics") if isinstance(record.get("metrics"), dict) else {}
+    value = _as_dict(record.get("metrics"))
 
     def pick(flat: str, raw: str) -> Any:
         if value.get(flat) is not None:
@@ -696,7 +708,7 @@ def _metrics(record: dict[str, Any], legacy: dict[str, Any]) -> dict[str, int | 
 
 
 def _relations(record: dict[str, Any], legacy: dict[str, Any]) -> dict[str, str | None]:
-    value = record.get("relations") if isinstance(record.get("relations"), dict) else {}
+    value = _as_dict(record.get("relations"))
 
     def pick(flat: str, raw: str) -> str | None:
         text = value.get(flat) or legacy.get(raw)
@@ -740,7 +752,7 @@ def _looks_like_user(record: dict[str, Any]) -> bool:
         return True
     if record.get("__typename") in _TWEET_TYPES:
         return False
-    legacy = record.get("legacy") if isinstance(record.get("legacy"), dict) else {}
+    legacy = _as_dict(record.get("legacy"))
     has_screen_name = bool(
         (record.get("core") or {}).get("screen_name") or legacy.get("screen_name")
     )
@@ -766,10 +778,10 @@ def _normalize(record: dict[str, Any]) -> dict[str, Any]:
     if _looks_like_user(record):
         raise ValueError("not a tweet object: User")
 
-    legacy = record.get("legacy") if isinstance(record.get("legacy"), dict) else {}
-    source = {**legacy, **record}
-    author = record.get("author") if isinstance(record.get("author"), dict) else {}
-    user = record.get("user") if isinstance(record.get("user"), dict) else {}
+    legacy = _as_dict(record.get("legacy"))
+    source: dict[str, Any] = {**legacy, **record}
+    author = _as_dict(record.get("author"))
+    user = _as_dict(record.get("user"))
     user_result = ((record.get("core") or {}).get("user_results") or {}).get("result") or {}
 
     tweet_id = str(_first(source, "rest_id", "id_str", "tweet_id", "id", default="")).strip()
@@ -811,7 +823,7 @@ def _normalize(record: dict[str, Any]) -> dict[str, Any]:
     metrics = _metrics(record, legacy)
     relations = _relations(record, legacy)
 
-    user_legacy = user_result.get("legacy") if isinstance(user_result.get("legacy"), dict) else {}
+    user_legacy = _as_dict(user_result.get("legacy"))
     avatar = user_result.get("avatar")
     author_id = (
         str(_first(user_result, "rest_id", "id_str", default="")).strip()
@@ -1138,6 +1150,11 @@ def import_json(
     total_tweets = metadata.get("total_tweets")
     folder_id = metadata.get("folder_id")
     folder_name = metadata.get("folder_name")
+    mode = metadata.get("mode")
+    pages = metadata.get("pages")
+    completed = metadata.get("completed")
+    stop_reason = metadata.get("stop_reason")
+    captured_started_at = _iso_utc(metadata.get("started_at"))
     source_sha256 = hashlib.sha256(raw_bytes).hexdigest()
 
     initialize(database)
@@ -1172,7 +1189,8 @@ def import_json(
     with closing(connect(database)) as connection, connection:
         run_id = connection.execute(
             """INSERT INTO import_runs(source_path,started_at,account,entry_type,exported_at,
-            newest_id,total_tweets,source_sha256,folder_id) VALUES(?,?,?,?,?,?,?,?,?)""",
+            newest_id,total_tweets,source_sha256,folder_id,mode,pages,completed,stop_reason,
+            captured_started_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 source_path.name,
                 started_at,
@@ -1183,6 +1201,11 @@ def import_json(
                 int(total_tweets) if isinstance(total_tweets, int) else None,
                 source_sha256,
                 str(folder_id) if folder_id else None,
+                str(mode) if isinstance(mode, str) and mode else None,
+                int(pages) if isinstance(pages, int) and not isinstance(pages, bool) else None,
+                None if completed is None else (1 if completed else 0),
+                str(stop_reason) if isinstance(stop_reason, str) and stop_reason else None,
+                captured_started_at,
             ),
         ).lastrowid
         connection.execute(
@@ -1472,6 +1495,7 @@ def doctor(database: str | Path, *, backup_dir: str | Path | None = None) -> dic
     verify = verify_database(database)
     issues: list[str] = []
     warnings: list[str] = []
+    incomplete_run: sqlite3.Row | None = None
 
     with closing(_connect_read(database)) as connection:
 
@@ -1519,6 +1543,16 @@ def doctor(database: str | Path, *, backup_dir: str | Path | None = None) -> dic
                 issues.append(
                     f"FTS documents ({counts['fts_docs']}) do not match tweets ({counts['tweets']})"
                 )
+        if _table_exists(connection, "import_runs"):
+            run_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(import_runs)")
+            }
+            if "completed" in run_columns:
+                latest_run = connection.execute(
+                    "SELECT id, completed, stop_reason FROM import_runs ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                if latest_run is not None and latest_run["completed"] == 0:
+                    incomplete_run = latest_run
 
     for key, value in verify.items():
         if value != "ok":
@@ -1538,6 +1572,11 @@ def doctor(database: str | Path, *, backup_dir: str | Path | None = None) -> dic
         warnings.append(
             f"{counts['import_errors']} import error(s) recorded; "
             "run 'x-archive inspect' on the source export"
+        )
+    if incomplete_run is not None:
+        reason = incomplete_run["stop_reason"] or "unknown"
+        warnings.append(
+            f"last import run #{incomplete_run['id']} did not complete (stop_reason: {reason})"
         )
 
     directory = _backup_directory(database, backup_dir)

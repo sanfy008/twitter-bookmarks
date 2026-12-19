@@ -23,12 +23,13 @@
 - M7：复查用户 v2.2 导出，定位 104 条 t.co/card 伪记录与 `oldest_id` 污染；采集器 v2.3.1 / package 0.3.1 只接受数字 ID，导出/导入/`inspect` 同步收紧；提交 `5c74af9`。
 - M8（2026-10-21 第二轮）：对立性审查发现并修复 6 项缺陷 —— 降级重导覆盖好数据（P0）、导入侧非数字 ID 未校验（P0）、`undo --run` 误删其他批次条目（P0，schema v9 `entry_runs`）、CI 分支名错误导致从未运行、同秒备份互相覆盖、导出默认截断到 1000 条；package 0.4.0，55 pytest 通过。
 - M9（2026-11-13 / 11-16，提交 `463ce80` / `b2b5ed0`）：采集器 v2.4.0 支持增量断点（`seenIds`/`x_archive_last_*`）、IndexedDB 草稿恢复、导出分页；用户完成 11-13 / 11-16 三次导出与导入（bookmarks 213、likes 575、bookmarks 45，均 `non_numeric_ids=0`、`unknown_author=0`）。**该轮未回写文档**，本次补齐。
-- M10（2026-12-19）：运行日志审计 → 修复引用推文混入导出（P0）、书签文件夹断点串扰（P1）、SPA 路由不刷新（P1）；新增 `x-archive clean-quoted` 清理 54 条泄漏条目 + 40 条孤儿推文；userscript 2.5.0 / package 0.5.0；62 pytest、Node 行为测试、ruff、ego-browser 两轮 E2E 全绿。
+- M10（2026-12-19）：运行日志审计 → 修复引用推文混入导出（P0）、书签文件夹断点串扰（P1）、SPA 路由不刷新（P1）；新增 `x-archive clean-quoted` 清理 54 条泄漏条目 + 40 条孤儿推文；userscript 2.5.0 / package 0.5.0；62 pytest、Node 行为测试、ruff、ego-browser 两轮 E2E 全绿；提交 `e4602c3`，CI run 5（Ubuntu + Windows）success。
+- M11（2026-12-19 第二轮）：导出覆盖度元数据（DEBT-014，userscript 2.6.0 + schema v10 `import_runs.mode/pages/completed/stop_reason/captured_started_at` + inspect/doctor）；`mypy` 类型检查与 `pytest-cov` 85% 覆盖率门禁入 CI（DEBT-003）；CI 拆 lint/types/userscript 与 pytest 两个 job + concurrency；真实库备份后迁移 v9→v10；package 0.6.0；66 pytest、覆盖率 88.06%、mypy 0 error、ego-browser round 3 通过。
 
 **🚧 Work In Progress**
 
 - 最近一次导出/入库停在 **2026-11-16 15:24**（2026-12-19 审计时已 32.7 天）；`inbox/` 与 `~/Downloads` 无待处理文件。
-- 用户需把 Violentmonkey 更新到 **v2.5.0**，重新导出 `/i/history`、`/i/history/likes`（需要时 `/i/bookmarks/<folder>`），先 `uv run x-archive inspect <file>`，再走 `scripts/sync.ps1`。
+- 用户需把 Violentmonkey 更新到 **v2.6.0**，重新导出 `/i/history`、`/i/history/likes`（需要时 `/i/bookmarks/<folder>`），先 `uv run x-archive inspect <file>`，再走 `scripts/sync.ps1`。
 - `data/archive.sqlite3` 中 1,342 条 `unknown_author` 与 1,035 条 `media_type=unknown` 来自 10-07 首轮全量导入，需要一次「全量（忽略断点）」重抓才能补齐。
 - 10-07 / 10-21 旧导出没有 `relations` 字段，其中 153 条「被引用但无法证明」的条目保持原样。
 - 媒体下载、标签/笔记/已读 UI 尚未实现；真实浏览器 E2E 已用 ego-browser 完成本地 fixture 验证（非真实 X 登录）。
@@ -36,24 +37,23 @@
 **🧱 Active Blockers**
 
 - 覆盖度不确定：10-07 / 10-21 的旧导出缺少 `relations`，无法区分其中的引用推文，清理只覆盖可证明的 54 条。
-- CI：`.github/workflows/ci.yml` 已包含 `["master","main"]`，但修正后的首次运行仍未确认（`未执行/待确认`）。
-- 本机主仓库工作树有未提交的 `.github/workflows/ci.yml` 改动（拆分 lint-and-userscript 与 test job），尚未提交。
+- 旧导出没有 `completed` 元数据（v2.6.0 之前的文件 `completed` 为 null），`doctor` 只对新导出给出未完成警告。
 
 **🗂️ Latest Daily Review**
 
-- `docs/daily__pipeline_reviews/2026-12-19.md`（2026-12-19）。
+- `docs/daily__pipeline_reviews/2026-12-19.md`（2026-12-19，两轮更新）。
 
 **🚀 Next Prompt Recommendations**
 
-0. “用 userscript 2.5.0 在真实 X 页面重新抓一轮（`/i/history`、`/i/history/likes`），先 `uv run x-archive inspect <file>` 确认 `non_numeric_ids=0`、`unknown_author=0`，再运行 `scripts/sync.ps1`。”
+0. “用 userscript 2.6.0 在真实 X 页面重新抓一轮（`/i/history`、`/i/history/likes`），先 `uv run x-archive inspect <file>` 确认 `non_numeric_ids=0`、`unknown_author=0`、`completed=true`，再运行 `scripts/sync.ps1`。”
 1. “确认新导出只含主推文：检查 `quoted_id` 是否还出现在导出条目中，以及 `oldest_id` 是否来自主推文。”
 2. “需要时在 `/i/bookmarks/<folder>` 也导一次，验证文件夹断点与主书签断点互不覆盖。”
-3. “观察 GitHub Actions 是否已运行并通过（Ubuntu + Windows 两条）。”
+3. “观察 GitHub Actions 最新运行结果（lint/types/userscript + pytest×2）。”
 
 ### A3. 🔍 Quality & Gap Analysis
 
-- 优势：零运行时依赖；62 pytest + Node 行为测试；Schema v9 元数据模型与来源表；CJK 检索 + 过滤；备份/校验/doctor/undo/clean-quoted 闭环；导入具备“不降级”语义；隐私边界清晰；ego-browser 本地 fixture E2E 覆盖导出过滤/文件夹隔离/路由切换。
-- 缺口：1,342 条历史作者缺失；10-07/10-21 旧导出无 `relations`；CI 修正后尚未观察到真实运行；无 `mypy`/覆盖率；媒体未下载；标签/笔记/已读 UI 未实现；只有本机备份；DEBT-014 覆盖度元数据未实现。
+- 优势：零运行时依赖；66 pytest（覆盖率 88.06%）+ mypy + Node 行为测试；Schema v10 元数据模型、来源表与覆盖度字段；CJK 检索 + 过滤；备份/校验/doctor/undo/clean-quoted 闭环；导入具备“不降级”语义；隐私边界清晰；ego-browser 本地 fixture E2E 覆盖导出过滤/文件夹隔离/路由切换/覆盖度元数据。
+- 缺口：1,342 条历史作者缺失；10-07/10-21 旧导出无 `relations`；媒体未下载；标签/笔记/已读 UI 未实现；只有本机备份；真实 X 登录 E2E 仍未做。
 - 技术债务见 B4。
 
 ### A4. 📊 Skill Dashboard
@@ -265,15 +265,15 @@
   - ⚡ Impact: High
   - 💡 Suggested Fix: 用 userscript v2.2.0 重新导出并导入；旧 JSON 已丢失作者，无法本地恢复。
 
-- **[DEBT-002] 无真实浏览器 E2E** | Introduced: S-20261021-1607 | Status: `Open`
+- **[DEBT-002] 无真实浏览器 E2E** | Introduced: S-20261021-1607 | Status: `Partial (2026-12-19)`
   - 📍 Location: `scripts/check-userscript.mjs`
   - ⚡ Impact: Medium
-  - 💡 Suggested Fix: Playwright + 专用测试账号，覆盖 401/429、分页等待、首屏保留、Bookmarks/Likes 切换。
+  - 💡 Suggested Fix: 已用 ego-browser 在本地 fixture 页完成 3 轮 E2E（导出过滤/文件夹隔离/路由切换/覆盖度元数据/真实 fetch hook/导出按钮）；仍缺真实 X 登录态下的 401/429、分页等待测试。
 
-- **[DEBT-003] 无 mypy/覆盖率门禁** | Introduced: S-20261021-1607 | Status: `Open`
+- **[DEBT-003] 无 mypy/覆盖率门禁** | Introduced: S-20261021-1607 | Status: `Resolved (2026-12-19, M11)`
   - 📍 Location: `.github/workflows/ci.yml`、`pyproject.toml`
   - ⚡ Impact: Low/Medium
-  - 💡 Suggested Fix: 增加 `mypy` 严格检查与 `pytest-cov` 阈值；先修 `sqlite3.Row` 与私有函数类型。
+  - 💡 Suggested Fix: 已加 `mypy`（`src/x_local_archive` 0 error）与 `pytest-cov --cov-fail-under=85`（当前 88.06%），并进入 CI。
 
 - **[DEBT-004] GraphQL 端点白名单是硬编码** | Introduced: S-20261021-1607 | Status: `Open`
   - 📍 Location: `scripts/x-archive-sync.user.js` 的 `ENDPOINTS_BY_TYPE`
@@ -295,25 +295,25 @@
   - ⚡ Impact: Low
   - 💡 Suggested Fix: 已限制为单文件、随机端口、Host 校验；可进一步改为直接打开本地文件或加一次性 token。
 
-- **[DEBT-008] CI 运行结果未观察** | Introduced: S-20261021-1607 | Status: `Open`
+- **[DEBT-008] CI 运行结果未观察** | Introduced: S-20261021-1607 | Status: `Resolved (2026-12-19, M10)`
   - 📍 Location: `.github/workflows/ci.yml`
   - ⚡ Impact: Medium（已修正根因：原 `branches: ["main"]` 与 `master` 不匹配，CI 从未触发）
-  - 💡 Suggested Fix: 推送后打开 GitHub Actions 确认 Ubuntu/Windows 两条流水线首次真实运行结果；本地门禁通过不能替代 CI 证据。
+  - 💡 Suggested Fix: 已通过 GitHub API 确认 5 次运行全部 success；最新 run 5（`e4602c3`）Ubuntu + Windows 均 success。
 
 - **[DEBT-009] 旧 `import_runs` 记录元数据为空** | Introduced: S-20261021-1607 | Status: `Open`
   - 📍 Location: `data/archive.sqlite3` 的 `import_runs`
   - ⚡ Impact: Low
   - 💡 Suggested Fix: 历史行无法补齐；新导入已写入 `account/entry_type/exported_at/newest_id/total_tweets/source_sha256`。
 
-- **[DEBT-010] v2.2 导出未导入，覆盖度不确定** | Introduced: S-20261021-1640 | Status: `Open`
+- **[DEBT-010] v2.2 导出未导入，覆盖度不确定** | Introduced: S-20261021-1640 | Status: `Resolved (2026-12-19, M10)`
   - 📍 Location: 用户 Downloads 中的 `bookmarks_ethan151300_20261021-162308.json`（私有，Git 忽略）
   - ⚡ Impact: Medium
-  - 💡 Suggested Fix: 先用 v2.3.1 全量重导；若确认 v2.2 是完整列表，再过滤 104 条非数字记录后导入。当前 1,174 条库内书签不在该文件，无法判定是取消书签还是未跑到底。
+  - 💡 Suggested Fix: 该文件已在 11-16 手动导入（run 7），104 条非数字 ID 被拒并记录在 `import_errors`；后续已有 v2.4 的 11-13 / 11-16 导出，不再依赖 v2.2 文件。
 
-- **[DEBT-011] v2.3.1 真实浏览器 E2E 未执行** | Introduced: S-20261021-1640 | Status: `Open`
+- **[DEBT-011] v2.3.1 真实浏览器 E2E 未执行** | Introduced: S-20261021-1640 | Status: `Partial (2026-12-19)`
   - 📍 Location: `scripts/check-userscript.mjs`
   - ⚡ Impact: Medium
-  - 💡 Suggested Fix: Playwright + 专用测试账号，验证数字 ID、history 路由、首屏保留、元数据字段与导出文件。
+  - 💡 Suggested Fix: 已由 ego-browser 本地 fixture E2E 覆盖数字 ID、导出字段、首屏保留与导出文件；真实 X 登录态验证待用户操作。
 
 - **[DEBT-012] 媒体下载未实现** | Introduced: S-20261021-1640 | Status: `Open`
   - 📍 Location: `tweet_media.local_path/sha256/status`
@@ -325,15 +325,15 @@
   - ⚡ Impact: Low/Medium
   - 💡 Suggested Fix: 增加 `tags`/`tweet_tags`/`notes` 与 CLI，再考虑本地 UI。
 
-- **[DEBT-014] 导出覆盖度元数据不足** | Introduced: S-20261021-1640 | Status: `Open`
+- **[DEBT-014] 导出覆盖度元数据不足** | Introduced: S-20261021-1640 | Status: `Resolved (2026-12-19, M11)`
   - 📍 Location: 采集器 payload / `import_runs`
   - ⚡ Impact: Medium
-  - 💡 Suggested Fix: 记录 `mode`（full/quick）、`pages`、`completed`、`cursor`/`coverage_note`，让“是否跑到底”可判定。
+  - 💡 Suggested Fix: userscript 2.6.0 导出 payload 增加 `mode`/`pages`/`completed`/`stop_reason`/`started_at`；schema v10 存入 `import_runs`；`inspect` 与 `doctor` 对未完成导出告警。
 
-- **[DEBT-015] PR 创建依赖用户手动操作** | Introduced: S-20261021-1730 | Status: `Open`
+- **[DEBT-015] PR 创建依赖用户手动操作** | Introduced: S-20261021-1730 | Status: `Resolved (2026-12-19)`
   - 📍 Location: 分支 `fix/import-safety-and-provenance`；`docs/project-state/PR-body.md`
   - ⚡ Impact: Low/Medium
-  - 💡 Suggested Fix: 本机无 `gh`（GitHub CLI），无法用命令行建 PR；正文已写入 `docs/project-state/PR-body.md`，用 compare 链接手动创建即可。若希望以后自动化，需先安装并 `gh auth login`。
+  - 💡 Suggested Fix: PR #1 已合并（`8d9f346`）；本机 `gh` 已可用（`/e/Program Files/github cli/gh`），后续可直接用 `gh` 操作。
 
 - **[DEBT-016] `_connect_read` 回退到读写连接** | Introduced: S-20261021-1730 | Status: `Open`
   - 📍 Location: `src/x_local_archive/db.py::_connect_read`
@@ -341,6 +341,32 @@
   - 💡 Suggested Fix: 已是既有行为，仅补了注释说明调用方不能假设文件未被触碰；若要彻底只读，可在 WAL 场景改用 `immutable=1` 或先做 checkpoint。
 
 ## Zone C — Session Archive
+
+### Session Snapshot: S-20261219-1100 | v0.6.0 | 2026-12-19 11:00
+
+**Session Summary**: 用户要求“按照你的思路，建议全力推进项目优化迭代，做完测试之后复盘总结，然后 push Git”。Agent 继续推进剩余技术债务：实现 DEBT-014 导出覆盖度元数据（userscript 2.6.0 payload 增加 `mode`/`pages`/`completed`/`stop_reason`/`started_at`；schema v10 在 `import_runs` 落列；`inspect` 报告并告警；`doctor` 对未完成导入告警）；关闭 DEBT-003（`mypy` 0 error + `pytest-cov` 85% 门槛入 CI）；整理 CI（lint/types/userscript 与 pytest 两 job + concurrency）；确认 DEBT-008（GitHub Actions 5 次运行全部 success，最新 run 5 `e4602c3` Ubuntu+Windows 均 success）；真实库备份后迁移 v9→v10；ego-browser round 3 验证覆盖度字段。package 0.6.0；66 pytest、覆盖率 88.06%、mypy 0 error、Node 测试通过。
+
+**Delta from Previous Save (增量变化)**:
+
+- 📁 New files：`tests/test_coverage.py`。
+- ✏️ Modified files：`scripts/x-archive-sync.user.js`（2.6.0）、`scripts/check-userscript.mjs`、`src/x_local_archive/{db.py,inspect.py,export.py,cli.py,__init__.py}`、`pyproject.toml`、`uv.lock`、`.github/workflows/ci.yml`、`CHANGELOG.md`、`docs/project-state/RESUME.md`、`docs/daily__pipeline_reviews/2026-12-19.md`、`Handover Book.md`。
+- 🗑️ Deleted files：无。
+- 🔑 Key changes：`lastRun` 追踪（startSync 记 startedAt；stopSync 记 stopReason 与 completed=`/增量同步完成|已到达时间线底部/`）；schema v10 五列；`_as_dict` 类型收窄；`export.py` 去掉 `**filters` 改显式参数；`cli.py` 结果变量改名；CI 拆 job + mypy + coverage。
+- 📊 Real DB：备份 `backups/x-archive-archive-20261219-100817.sqlite3` → `init` 迁移 v9→v10（VACUUM 后 17.6 MB）→ `verify` 三项 ok → `doctor` 仍报 1,342 unknown_author + 104 import_errors（均既有事实）。
+
+**Decisions Made This Session**: DEC-025（覆盖度元数据进 payload + schema v10，不伪造旧数据）、DEC-026（mypy/coverage 门禁进 CI，85% 阈值）、DEC-027（CI 拆 job + concurrency）。
+
+**Failed Attempts This Session**: 无。
+
+**Pending FAIL Items**: 无。
+
+**Structured Retention（正向结构化保留）**:
+
+- **Decisions**: 见 DEC-025..DEC-027。
+- **Constraints**: 用户要求保留 `README.md`（不改写）；不读 cookie/不调用 X 写接口；手动、低频、可停止；Python 3.12 + uv；Windows PowerShell 5.1；SQLite FTS5；`data/`、`backups/`、`inbox/` 私有且 Git 忽略；默认分支 `master`。
+- **Verified Facts**: `pytest` 66 passed，coverage 88.06%（≥85% 门槛）；`mypy src/x_local_archive` 0 error；`ruff check` / `ruff format --check` 通过（27 files）；`node scripts/check-userscript.mjs` passed；`x-archive verify` 三项 ok；`stats` schema_version=10；ego-browser round 3 通过（manual stop → completed=false；bottom → completed=true）；GitHub Actions run 5 success。
+- **Files & Paths**: `scripts/x-archive-sync.user.js`（2.6.0）；`scripts/check-userscript.mjs`；`src/x_local_archive/{db.py,inspect.py,export.py,cli.py,__init__.py}`（0.6.0）；`tests/{test_coverage,test_migration,test_clean_quoted}.py`；`.github/workflows/ci.yml`；`pyproject.toml`；`backups/x-archive-archive-20261219-100817.sqlite3`。
+- **Reusable Commands**: `uv run pytest --cov=x_local_archive --cov-fail-under=85`；`uv run mypy src/x_local_archive`；`uv run ruff check .`；`uv run ruff format --check .`；`node scripts/check-userscript.mjs`；`uv run x-archive init`；`uv run x-archive backup backups --keep 10`；`uv run x-archive verify`；`uv run x-archive doctor`；`curl -s https://api.github.com/repos/sanfy008/twitter-bookmarks/actions/runs?per_page=5`。
 
 ### Session Snapshot: S-20261219-1000 | v0.5.0 | 2026-12-19 10:00
 

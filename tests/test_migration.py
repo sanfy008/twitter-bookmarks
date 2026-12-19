@@ -67,6 +67,8 @@ def test_v0_database_is_migrated_in_place(tmp_path):
         } <= tweet_columns
         entry_columns = {row[1] for row in connection.execute("PRAGMA table_info(archive_entries)")}
         assert {"folder_id", "run_id", "read_status"} <= entry_columns
+        run_columns = {row[1] for row in connection.execute("PRAGMA table_info(import_runs)")}
+        assert {"mode", "pages", "completed", "stop_reason", "captured_started_at"} <= run_columns
 
     assert search(path, "价值投资")[0]["id"] == "1"
 

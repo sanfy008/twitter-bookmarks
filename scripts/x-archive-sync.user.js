@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X/Twitter Bookmarks & Likes Incremental Syncer
 // @namespace    https://github.com/x-local-archive/x-local-archive
-// @version      2.5.0
+// @version      2.6.0
 // @description  手动触发、低频率地抓取 X 书签/点赞时间线并导出为 JSON，供本地 x-archive 导入。支持 History 新路由与旧书签/点赞路由。
 // @author       x-local-archive
 // @match        https://x.com/i/history*
@@ -19,7 +19,7 @@
 (function () {
     'use strict';
 
-    const VERSION = '2.5.0';
+    const VERSION = '2.6.0';
     const SCROLL_INTERVAL_MS = 2000;
     const STALL_LIMIT = 20; // 40s: X bookmark pagination can take 20-30s per page.
     const MAX_LOGS = 200;
@@ -40,6 +40,7 @@
     let scrollCount = 0;
     let stallCount = 0;
     let activeContext = null; // {type, account} captured when a run starts
+    let lastRun = null; // {startedAt, stopReason, completed} for export coverage metadata
     let currentFolderId = null;
     let currentFolderName = null;
     let incrementalStopReason = null;
@@ -896,6 +897,7 @@
         scrollCount = 0;
         stallCount = 0;
         incrementalStopReason = null;
+        lastRun = { startedAt: new Date().toISOString(), stopReason: null, completed: false };
         currentFolderId = extractFolderId(window.location.href);
         if (!currentFolderId) currentFolderName = null;
 
@@ -934,8 +936,18 @@
         }
     }
 
+    function isCompletionReason(reason) {
+        // Reaching the incremental breakpoint or the end of the timeline means
+        // the export is complete; a manual stop / scroll cap / auth failure is not.
+        return /增量同步完成|已到达时间线底部/.test(reason || '');
+    }
+
     function stopSync(reason = '') {
         stopCapture();
+        if (lastRun) {
+            lastRun.stopReason = reason || null;
+            lastRun.completed = isCompletionReason(reason);
+        }
         const button = document.getElementById('x-archive-btn-sync');
         if (button) {
             button.textContent = '开始抓取';
@@ -998,6 +1010,13 @@
             total_tweets: tweets.length,
             folder_id: currentFolderId,
             folder_name: currentFolderName || null,
+            // Coverage metadata: lets an importer tell a complete run from a
+            // manual stop / scroll-cap truncation.
+            mode: config.mode,
+            pages: lastRun ? scrollCount : null,
+            completed: lastRun ? lastRun.completed : null,
+            stop_reason: lastRun ? lastRun.stopReason : null,
+            started_at: lastRun ? lastRun.startedAt : null,
             tweets,
         };
 
@@ -1114,6 +1133,7 @@
             currentTweets,
             collectedCount,
             startSync,
+            stopSync,
             stopCapture,
             formatLocalTimestamp,
             shouldStopIncremental,

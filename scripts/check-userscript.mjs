@@ -595,4 +595,29 @@ const folderExport = JSON.parse(sandbox.__blobs.at(-1).parts[0]);
 assert.equal(folderExport.folder_id, null, "root export must not inherit a folder id");
 sandbox.localStorage.removeItem("x_archive_seen_bookmark_ethan151300");
 
+// --- export carries coverage metadata (mode/pages/completed/stop_reason) ---
+api.reset();
+sandbox.location.pathname = "/i/bookmarks";
+sandbox.location.href = "https://x.com/i/bookmarks";
+api.syncRouteContext();
+api.extractTweetsFromData(bookmarkResponse);
+sandbox.document.body = { appendChild() {}, removeChild() {} };
+
+api.startSync();
+api.stopSync("已到达时间线底部，共 3 条");
+const completedExport = JSON.parse(sandbox.__blobs.at(-1).parts[0]);
+assert.equal(completedExport.mode, "incremental");
+assert.equal(completedExport.completed, true);
+assert.equal(completedExport.stop_reason, "已到达时间线底部，共 3 条");
+assert.equal(typeof completedExport.pages, "number");
+assert.ok(completedExport.started_at, "started_at must be recorded for a run");
+
+api.startSync();
+api.stopSync("用户手动停止");
+const manualExport = JSON.parse(sandbox.__blobs.at(-1).parts[0]);
+assert.equal(manualExport.completed, false);
+assert.equal(manualExport.stop_reason, "用户手动停止");
+
+sandbox.document.body = originalBody;
+
 console.log("userscript behaviour checks passed");

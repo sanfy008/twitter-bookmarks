@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.6.0 - 2026-12-19
+
+### Added
+
+- Export coverage metadata (userscript 2.6.0): the exported payload now carries
+  `mode` (incremental/deep), `pages`, `completed`, `stop_reason` and
+  `started_at`. `import` stores them on `import_runs` (schema v10:
+  `mode`, `pages`, `completed`, `stop_reason`, `captured_started_at`),
+  `inspect` reports them and warns when `completed=false`, and `doctor` warns
+  when the last import run did not complete.
+- `mypy` type check and `pytest-cov` coverage gate (85%) are now part of the
+  dev toolchain and CI; the type errors in `db.py`/`export.py`/`cli.py` are
+  fixed.
+
+### Changed
+
+- CI workflow: lint, format, mypy and userscript checks run in one Ubuntu job;
+  pytest runs with coverage on Ubuntu + Windows; pushes to the same ref cancel
+  in-progress runs (`concurrency`).
+
+### Tests
+
+- `tests/test_coverage.py` covers coverage metadata import, `inspect` and
+  `doctor` warnings; `tests/test_migration.py` checks the v10 columns;
+  `scripts/check-userscript.mjs` checks the new payload fields for both a
+  manual stop and a completed run.
+
 ## 0.5.0 - 2026-12-19
 
 ### Fixed

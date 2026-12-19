@@ -31,7 +31,9 @@ def _configure_stdio() -> None:
     """Avoid UnicodeEncodeError on legacy Windows consoles."""
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, ValueError, OSError):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+            reconfigure = getattr(stream, "reconfigure", None)
+            if reconfigure is not None:
+                reconfigure(encoding="utf-8", errors="replace")
     if os.name == "nt":
         with contextlib.suppress(AttributeError, OSError):
             import ctypes
@@ -136,9 +138,9 @@ def main(argv: list[str] | None = None) -> int:
             initialize(args.database)
             print(f"Initialized: {args.database.resolve()}")
         elif args.command == "import":
-            result = import_json(args.database, args.source, args.account, args.type)
-            print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
-            return 1 if result.errors else 0
+            import_result = import_json(args.database, args.source, args.account, args.type)
+            print(json.dumps(asdict(import_result), ensure_ascii=False, indent=2))
+            return 1 if import_result.errors else 0
         elif args.command == "search":
             print(
                 json.dumps(
@@ -160,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         elif args.command == "export":
-            result = export_data(
+            export_path = export_data(
                 args.database,
                 args.out,
                 fmt=args.format,
@@ -175,19 +177,19 @@ def main(argv: list[str] | None = None) -> int:
                 has_media=args.has_media,
                 folder=args.folder,
             )
-            print(result)
+            print(export_path)
         elif args.command == "backup":
             print(f"Backup verified: {backup(args.database, args.destination, keep=args.keep)}")
         elif args.command == "verify":
-            result = verify_database(args.database)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            return 0 if all(value == "ok" for value in result.values()) else 1
+            verify_result = verify_database(args.database)
+            print(json.dumps(verify_result, ensure_ascii=False, indent=2))
+            return 0 if all(value == "ok" for value in verify_result.values()) else 1
         elif args.command == "stats":
             print(json.dumps(stats(args.database), ensure_ascii=False, indent=2))
         elif args.command == "doctor":
-            result = doctor(args.database)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            return 1 if result["issues"] else 0
+            doctor_result = doctor(args.database)
+            print(json.dumps(doctor_result, ensure_ascii=False, indent=2))
+            return 1 if doctor_result["issues"] else 0
         elif args.command == "undo":
             print(
                 json.dumps(
@@ -215,13 +217,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "inspect":
             print(json.dumps(inspect_export(args.source), ensure_ascii=False, indent=2))
         elif args.command == "clean-quoted":
-            result = clean_quoted_leaks(
+            clean_result = clean_quoted_leaks(
                 args.database,
                 args.exports,
                 apply=args.apply,
                 backup_dir=args.backup_dir if args.apply else None,
             )
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            print(json.dumps(clean_result, ensure_ascii=False, indent=2))
     except (FileNotFoundError, OSError, ValueError, sqlite3.Error, json.JSONDecodeError) as error:
         print(f"error: {error}")
         return 2

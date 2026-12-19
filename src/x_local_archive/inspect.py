@@ -48,6 +48,11 @@ def inspect_export(source: str | Path) -> dict[str, Any]:
         "total_tweets": metadata.get("total_tweets"),
         "newest_id": metadata.get("newest_id"),
         "oldest_id": metadata.get("oldest_id"),
+        "mode": metadata.get("mode"),
+        "pages": metadata.get("pages"),
+        "completed": metadata.get("completed"),
+        "stop_reason": metadata.get("stop_reason"),
+        "started_at": metadata.get("started_at"),
     }
     actual = {
         "records": len(records),
@@ -88,6 +93,9 @@ def inspect_export(source: str | Path) -> dict[str, Any]:
         warnings.append(f"{unknown_author} record(s) have an unknown author")
     if ids and not numeric:
         warnings.append("no numeric tweet ids; the file may not be a valid export")
+    if declared["completed"] is False:
+        reason = declared["stop_reason"] or "unknown reason"
+        warnings.append(f"export did not complete (stop_reason: {reason})")
 
     return {
         "file": str(source_path),

@@ -238,21 +238,22 @@ def export_data(
     if not database.is_file():
         raise FileNotFoundError(f"database does not exist: {database}")
 
-    filters = {
-        "entry_type": entry_type,
-        "account": account,
-        "author": author,
-        "since": since,
-        "until": until,
-        "has_media": has_media,
-        "folder": folder,
-    }
     if query:
         # FTS-backed search validates 1..1000, so walk it in pages instead of
         # raising the cap and risking an unbounded single query.
         rows = _collect_rows(
             lambda page_limit, page_offset: search(
-                database, query, limit=page_limit, offset=page_offset, **filters
+                database,
+                query,
+                limit=page_limit,
+                offset=page_offset,
+                entry_type=entry_type,
+                account=account,
+                author=author,
+                since=since,
+                until=until,
+                has_media=has_media,
+                folder=folder,
             ),
             max_page_size=_SEARCH_PAGE_SIZE,
             limit=limit,
@@ -264,7 +265,16 @@ def export_data(
     else:
         rows = _collect_rows(
             lambda page_limit, page_offset: list_tweets(
-                database, limit=page_limit, offset=page_offset, **filters
+                database,
+                limit=page_limit,
+                offset=page_offset,
+                entry_type=entry_type,
+                account=account,
+                author=author,
+                since=since,
+                until=until,
+                has_media=has_media,
+                folder=folder,
             ),
             max_page_size=_LIST_PAGE_SIZE,
             limit=limit,

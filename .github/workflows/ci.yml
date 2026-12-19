@@ -5,9 +5,39 @@ on:
     branches: ["master", "main"]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  lint-and-userscript:
+    name: Lint, Types & Userscript (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format check
+        run: uv run ruff format --check .
+
+      - name: Type check
+        run: uv run mypy src/x_local_archive
+
+      - name: Userscript behaviour tests
+        run: node scripts/check-userscript.mjs
+
   test:
-    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    name: Pytest (${{ matrix.os }} / Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -20,18 +50,10 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python }}
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --dev
 
-      - name: Lint
-        run: uv run ruff check .
-
-      - name: Format check
-        run: uv run ruff format --check .
-
       - name: Test
-        run: uv run pytest
-
-      - name: Userscript behaviour tests
-        run: node scripts/check-userscript.mjs
+        run: uv run pytest --cov=x_local_archive --cov-fail-under=85
