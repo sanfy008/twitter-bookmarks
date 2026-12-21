@@ -11,7 +11,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
-LATEST_SCHEMA_VERSION = 10
+LATEST_SCHEMA_VERSION = 11
 
 # Base schema (version 0). Everything newer is applied through MIGRATIONS so
 # existing archives can be upgraded in place.
@@ -193,6 +193,27 @@ MIGRATIONS: dict[int, list[str]] = {
         "ALTER TABLE import_runs ADD COLUMN completed INTEGER",
         "ALTER TABLE import_runs ADD COLUMN stop_reason TEXT",
         "ALTER TABLE import_runs ADD COLUMN captured_started_at TEXT",
+    ],
+    11: [
+        # Provenance for the optional FxTwitter enrichment. The record that was
+        # imported from a userscript export stays untouched in tweets.raw_json;
+        # each API response used to fill a gap is archived here instead.
+        "ALTER TABLE tweets ADD COLUMN enriched_at TEXT",
+        # `last_checked_at` is stamped by import/update as "record refreshed",
+        # so it cannot tell whether an enrich status check has run. Keep the
+        # link-rot check on its own column.
+        "ALTER TABLE tweets ADD COLUMN status_checked_at TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_tweets_status_checked ON tweets(status_checked_at)",
+        """CREATE TABLE IF NOT EXISTS enrich_snapshots (
+            tweet_id TEXT NOT NULL REFERENCES tweets(id) ON DELETE CASCADE,
+            fetched_at TEXT NOT NULL,
+            source TEXT NOT NULL,
+            http_status INTEGER,
+            outcome TEXT NOT NULL,
+            payload_json TEXT,
+            PRIMARY KEY (tweet_id, fetched_at)
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_enrich_snapshots_tweet ON enrich_snapshots(tweet_id)",
     ],
 }
 
@@ -1521,6 +1542,13 @@ def doctor(database: str | Path, *, backup_dir: str | Path | None = None) -> dic
                 WHERE NOT EXISTS (SELECT 1 FROM tweets t WHERE t.id=m.tweet_id)"""
             ),
         }
+        tweet_columns = {row["name"] for row in connection.execute("PRAGMA table_info(tweets)")}
+        if "status" in tweet_columns:
+            counts["tweets_dead"] = scalar(
+                "SELECT count(*) FROM tweets WHERE status != 'available'"
+            )
+        if "enriched_at" in tweet_columns:
+            counts["enriched"] = scalar("SELECT count(*) FROM tweets WHERE enriched_at IS NOT NULL")
         if _table_exists(connection, "users"):
             counts["users"] = scalar("SELECT count(*) FROM users")
         if _table_exists(connection, "tweet_entities"):
@@ -1922,6 +1950,20 @@ def stats(database: str | Path) -> dict[str, Any]:
         last_import = connection.execute(
             "SELECT * FROM import_runs ORDER BY id DESC LIMIT 1"
         ).fetchone()
+        tweet_columns = {row[1] for row in connection.execute("PRAGMA table_info(tweets)")}
+        tweet_status: dict[str, int] = {}
+        if "status" in tweet_columns:
+            tweet_status = {
+                str(row[0]): int(row[1])
+                for row in connection.execute(
+                    "SELECT status, count(*) FROM tweets GROUP BY status ORDER BY status"
+                )
+            }
+        enriched = (
+            int(scalar("SELECT count(*) FROM tweets WHERE enriched_at IS NOT NULL"))
+            if "enriched_at" in tweet_columns
+            else 0
+        )
         return {
             "database": str(database.resolve()),
             "size_bytes": database.stat().st_size,
@@ -1934,6 +1976,8 @@ def stats(database: str | Path) -> dict[str, Any]:
             "unknown_author": scalar(
                 "SELECT count(*) FROM tweets WHERE author_username IN ('', 'unknown')"
             ),
+            "tweet_status": tweet_status,
+            "enriched": enriched,
             "accounts": [
                 dict(row)
                 for row in connection.execute(

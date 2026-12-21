@@ -25,12 +25,13 @@
 - M9（2026-11-13 / 11-16，提交 `463ce80` / `b2b5ed0`）：采集器 v2.4.0 支持增量断点（`seenIds`/`x_archive_last_*`）、IndexedDB 草稿恢复、导出分页；用户完成 11-13 / 11-16 三次导出与导入（bookmarks 213、likes 575、bookmarks 45，均 `non_numeric_ids=0`、`unknown_author=0`）。**该轮未回写文档**，本次补齐。
 - M10（2026-12-19）：运行日志审计 → 修复引用推文混入导出（P0）、书签文件夹断点串扰（P1）、SPA 路由不刷新（P1）；新增 `x-archive clean-quoted` 清理 54 条泄漏条目 + 40 条孤儿推文；userscript 2.5.0 / package 0.5.0；62 pytest、Node 行为测试、ruff、ego-browser 两轮 E2E 全绿；提交 `e4602c3`，CI run 5（Ubuntu + Windows）success。
 - M11（2026-12-19 第二轮）：导出覆盖度元数据（DEBT-014，userscript 2.6.0 + schema v10 `import_runs.mode/pages/completed/stop_reason/captured_started_at` + inspect/doctor）；`mypy` 类型检查与 `pytest-cov` 85% 覆盖率门禁入 CI（DEBT-003）；CI 拆 lint/types/userscript 与 pytest 两个 job + concurrency；真实库备份后迁移 v9→v10；package 0.6.0；66 pytest、覆盖率 88.06%、mypy 0 error、ego-browser round 3 通过；CI run 6 暴露 Linux mypy（`ctypes.windll` 仅 Windows typeshed），`getattr` 修复后 run 7（`bbcf478`）三 job 全绿。
+- M12（2026-12-21）：借鉴 FxEmbed / FxTwitter 公开只读 API（`api.fxtwitter.com`，匿名可用，无需注册/API key）新增 `x-archive enrich`：默认 dry-run，`--apply` 先备份；`--only author|media|status`；只补缺失字段（作者/媒体元数据/relations/空正文），不覆盖已有数据，原 `raw_json` 不动；响应入 `enrich_snapshots`；`--only status` 用 tombstone 做死链巡检。Schema v11（`tweets.enriched_at`、`tweets.status_checked_at`、`enrich_snapshots`）；`stats`/`doctor` 增加状态与回填计数；`CANDIDATE_AUDIT.md` 增加 `api.fxtwitter.com` 审计条目。package 0.7.0；82 pytest、覆盖率 90.58%、mypy（Windows+Linux）0 error、ruff、userscript 检查全绿；临时库真实 API E2E 通过（tweet 20 回填为 jack、不存在的 id 标 `unavailable`）。分支 `study-fxembed-api-design`。
 
 **🚧 Work In Progress**
 
 - 最近一次导出/入库停在 **2026-11-16 15:24**（2026-12-19 审计时已 32.7 天）；`inbox/` 与 `~/Downloads` 无待处理文件。
 - 用户需把 Violentmonkey 更新到 **v2.6.0**，重新导出 `/i/history`、`/i/history/likes`（需要时 `/i/bookmarks/<folder>`），先 `uv run x-archive inspect <file>`，再走 `scripts/sync.ps1`。
-- `data/archive.sqlite3` 中 1,342 条 `unknown_author` 与 1,035 条 `media_type=unknown` 来自 10-07 首轮全量导入，需要一次「全量（忽略断点）」重抓才能补齐。
+- `data/archive.sqlite3` 中 1,342 条 `unknown_author` 与 1,035 条 `media_type=unknown` 来自 10-07 首轮全量导入。现在可先 `uv run x-archive enrich`（dry-run 看候选数）再 `--apply` 本地回填，不必等全量重抓；回填只补缺失字段，原 `raw_json` 保留，写入前自动备份。
 - 10-07 / 10-21 旧导出没有 `relations` 字段，其中 153 条「被引用但无法证明」的条目保持原样。
 - 媒体下载、标签/笔记/已读 UI 尚未实现；真实浏览器 E2E 已用 ego-browser 完成本地 fixture 验证（非真实 X 登录）。
 
@@ -38,13 +39,15 @@
 
 - 覆盖度不确定：10-07 / 10-21 的旧导出缺少 `relations`，无法区分其中的引用推文，清理只覆盖可证明的 54 条。
 - 旧导出没有 `completed` 元数据（v2.6.0 之前的文件 `completed` 为 null），`doctor` 只对新导出给出未完成警告。
+- `enrich` 依赖第三方公开 API（`api.fxtwitter.com`）；请求 URL 会向对方暴露本地库中的 tweet id，故保持手动、opt-in，不做后台轮询。真实库尚未跑 `enrich`（本轮只在临时库做真实 API E2E）。
 
 **🗂️ Latest Daily Review**
 
-- `docs/daily__pipeline_reviews/2026-12-19.md`（2026-12-19，两轮更新）。
+- `docs/daily__pipeline_reviews/2026-12-21.md`（2026-12-21）。
 
 **🚀 Next Prompt Recommendations**
 
+0. “先在真实库跑 `uv run x-archive enrich` 看候选数，确认后 `uv run x-archive enrich --apply`（默认 1s/请求、写入前自动备份）；再 `uv run x-archive stats` / `doctor` 核对 `unknown_author`、`enriched`、`tweets_dead`。”
 0. “用 userscript 2.6.0 在真实 X 页面重新抓一轮（`/i/history`、`/i/history/likes`），先 `uv run x-archive inspect <file>` 确认 `non_numeric_ids=0`、`unknown_author=0`、`completed=true`，再运行 `scripts/sync.ps1`。”
 1. “确认新导出只含主推文：检查 `quoted_id` 是否还出现在导出条目中，以及 `oldest_id` 是否来自主推文。”
 2. “需要时在 `/i/bookmarks/<folder>` 也导一次，验证文件夹断点与主书签断点互不覆盖。”

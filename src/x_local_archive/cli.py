@@ -23,6 +23,7 @@ from .db import (
     undo_run,
     verify_database,
 )
+from .enrich import FX_BASE_URL, enrich_database
 from .export import export_data
 from .inspect import inspect_export
 
@@ -127,6 +128,35 @@ def build_parser() -> argparse.ArgumentParser:
         "--apply", action="store_true", help="delete the leaked entries (default: dry-run)"
     )
     cleaner.add_argument("--backup-dir", type=Path, default=Path("backups"))
+
+    enricher = commands.add_parser(
+        "enrich",
+        help="fill missing tweet metadata or check post status via api.fxtwitter.com",
+    )
+    enricher.add_argument(
+        "--apply",
+        action="store_true",
+        help="fetch from api.fxtwitter.com and write (default: dry-run counts only)",
+    )
+    enricher.add_argument(
+        "--only",
+        choices=("all", "author", "media", "status"),
+        default="all",
+        help="candidate group: author+media backlog (all), one of them, or link status check",
+    )
+    enricher.add_argument("--limit", type=int, default=None, help="maximum tweets to process")
+    enricher.add_argument(
+        "--sleep", type=float, default=1.0, help="seconds between API requests (default: 1)"
+    )
+    enricher.add_argument(
+        "--max-age-days",
+        type=float,
+        default=None,
+        help="with --only status: also re-check tweets checked longer ago than this",
+    )
+    enricher.add_argument("--base-url", default=FX_BASE_URL, help="API base URL")
+    enricher.add_argument("--timeout", type=float, default=20.0, help="request timeout in seconds")
+    enricher.add_argument("--backup-dir", type=Path, default=Path("backups"))
     return parser
 
 
@@ -226,6 +256,20 @@ def main(argv: list[str] | None = None) -> int:
                 backup_dir=args.backup_dir if args.apply else None,
             )
             print(json.dumps(clean_result, ensure_ascii=False, indent=2))
+        elif args.command == "enrich":
+            enrich_result = enrich_database(
+                args.database,
+                apply=args.apply,
+                only=args.only,
+                limit=args.limit,
+                sleep=args.sleep,
+                max_age_days=args.max_age_days,
+                base_url=args.base_url,
+                timeout=args.timeout,
+                backup_dir=args.backup_dir if args.apply else None,
+            )
+            print(json.dumps(enrich_result, ensure_ascii=False, indent=2))
+            return 1 if enrich_result["errors"] else 0
     except (FileNotFoundError, OSError, ValueError, sqlite3.Error, json.JSONDecodeError) as error:
         print(f"error: {error}")
         return 2

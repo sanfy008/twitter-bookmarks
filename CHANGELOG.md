@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.7.0 - 2026-12-21
+
+### Added
+
+- `x-archive enrich`: optional, opt-in enrichment from the public FxTwitter API
+  (`api.fxtwitter.com`, no account or API key required). Dry-run by default;
+  `--apply` writes after a verified backup. `--only author|media|status|all`
+  selects the candidate group, `--limit`, `--sleep` (default 1s), `--max-age-days`,
+  `--base-url` and `--timeout` bound the run. It only fills missing fields
+  (unknown author, missing media metadata, missing relations, empty text) and
+  never overwrites data already captured; the original import record stays in
+  `tweets.raw_json`.
+- `--only status` performs a link-rot check: a `tombstone` response marks
+  `tweets.status` as `deleted`/`suspended`/`private`/`blocked`/`unavailable`, a
+  404 marks it `unavailable`. `stats` now reports `tweet_status` and `enriched`,
+  and `doctor` counts `tweets_dead` and `enriched`.
+- Schema v11: `tweets.enriched_at`, `tweets.status_checked_at` (separate from
+  `last_checked_at`, which import/update stamps) and `enrich_snapshots` for
+  provenance of every API response used.
+- `CANDIDATE_AUDIT.md`: audit entry for `api.fxtwitter.com` (read-only, no
+  credentials, one request per tweet id, privacy note).
+
+### Tests
+
+- `tests/test_enrich.py` covers candidate selection, fill-without-overwrite,
+  media/entity merging, tombstone/404/error handling, 429 abort, limit/sleep,
+  backup-before-write, response classification and the CLI dry-run.
+- `tests/test_migration.py` checks the v11 columns and `enrich_snapshots`.
+
 ## 0.6.0 - 2026-12-19
 
 ### Added
