@@ -53,7 +53,13 @@ def test_v0_database_is_migrated_in_place(tmp_path):
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_errors'"
         ).fetchone()
-        for table in ("users", "tweet_entities", "tweet_metrics", "bookmark_folders"):
+        for table in (
+            "users",
+            "tweet_entities",
+            "tweet_metrics",
+            "bookmark_folders",
+            "enrich_snapshots",
+        ):
             assert connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
             ).fetchone()
@@ -64,6 +70,7 @@ def test_v0_database_is_migrated_in_place(tmp_path):
             "quoted_tweet_id",
             "lang",
             "status",
+            "enriched_at",
         } <= tweet_columns
         entry_columns = {row[1] for row in connection.execute("PRAGMA table_info(archive_entries)")}
         assert {"folder_id", "run_id", "read_status"} <= entry_columns

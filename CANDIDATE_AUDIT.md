@@ -73,6 +73,45 @@ or inbox.
 
 Decision: **included, opt-in, manual**. It remains subject to the rules below.
 
+## api.fxtwitter.com (FxEmbed / FxTwitter API v2)
+
+Audit date: 2026-12-21.
+
+Evidence reviewed:
+
+- Public documentation at `docs.fxembed.com` (API introduction, FxTwitter overview,
+  `GET /2/status/{id}`, `GET /2/profile/{handle}/statuses`, self-hosting and credentials
+  pages) and the machine-readable spec at `https://api.fxtwitter.com/2/openapi.json`.
+- Live anonymous requests on 2026-12-21 (no account, no API key, no cookies):
+  `GET /2/status/20` returned HTTP 200 with a JSON `status` object; a well-formed but
+  nonexistent id returned HTTP 404 with `{"status":null,"code":404}`. The response
+  `code` field mirrors the upstream result even on HTTP 200, so the body is checked
+  before the HTTP status.
+- Endpoint inventory: post lookup, reposts, threads, conversations, profile, profile
+  statuses/media/followers/following, trends. Search and quotes are marked unavailable.
+  **There are no bookmarks or likes endpoints**, so the API cannot replace the
+  userscript collector or establish archive membership.
+
+Boundary applied to this project:
+
+- Used only by `x-archive enrich`, which is opt-in (`--apply`) and dry-run by default.
+- Sends one unauthenticated `GET /2/status/{id}` per tweet id selected from the local
+  database. No cookies, tokens, authorization headers, or session data are read or sent.
+- Reads only; no write actions. Network destination is `api.fxtwitter.com` (overridable
+  with `--base-url` for a self-hosted instance). No self-hosted instance is used, because
+  self-hosting needs a Cloudflare account and optionally X `auth_token`/`ct0` cookies,
+  which conflict with this project's credential boundary.
+- Paced by `--sleep` (default 1s ≈ 60 requests/minute), well below the documented
+  1000 requests/minute/IP limit. Aborts on HTTP 429.
+- Only fills missing fields; never overwrites captured data, and leaves the original
+  import record in `tweets.raw_json` untouched. Every response is archived in
+  `enrich_snapshots`.
+- Privacy note: request URLs reveal which tweet ids are in the local archive to the API
+  operator. Run it deliberately, not as a background job.
+
+Decision: **included as an optional, manual enrichment source**. It is not a collector
+and must not be automated into unattended polling.
+
 ## Selection outcome
 
 No exporter is automatically trusted or included.
